@@ -3,7 +3,8 @@ import io
 import logging
 import requests
 import qrcode
-import urllib.request
+import zipfile
+import pyzipper
 import asyncio
 from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
 from telegram.ext import (
@@ -26,11 +27,12 @@ logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s
 logger = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------
-# Reply Keyboards (নিচের বাটনগুলো)
+# Reply Keyboards
 # ------------------------------------------------------------------
 MAIN_MENU = ReplyKeyboardMarkup([
     [KeyboardButton("📄 PDF"), KeyboardButton("🌐 Website")],
-    [KeyboardButton("📱 QR Code")]
+    [KeyboardButton("📦 ZIP File"), KeyboardButton("📱 QR Code")],
+    [KeyboardButton("👨‍💻 Developer")]
 ], resize_keyboard=True)
 
 PDF_MENU = ReplyKeyboardMarkup([
@@ -40,6 +42,11 @@ PDF_MENU = ReplyKeyboardMarkup([
 
 WEB_MENU = ReplyKeyboardMarkup([
     [KeyboardButton("📥 Source Code"), KeyboardButton("📸 Screenshot")],
+    [KeyboardButton("⬅️ Back to Menu")]
+], resize_keyboard=True)
+
+ZIP_MENU = ReplyKeyboardMarkup([
+    [KeyboardButton("🔐 Password ZIP"), KeyboardButton("🔓 No Password ZIP")],
     [KeyboardButton("⬅️ Back to Menu")]
 ], resize_keyboard=True)
 
@@ -53,21 +60,20 @@ BACK_MENU = ReplyKeyboardMarkup([
 ], resize_keyboard=True)
 
 # ------------------------------------------------------------------
-# PDF জেনারেটর (Pillow দিয়ে ক্রিস্টাল ক্লিয়ার)
+# PDF জেনারেটর (হাই কোয়ালিটি)
 # ------------------------------------------------------------------
 def create_pdf_from_images(image_bytes_list: list) -> bytes:
     images = []
     for img_byte in image_bytes_list:
         img = Image.open(io.BytesIO(img_byte))
-        # RGB কনভার্ট করা (CMYK বা PNG এর জন্য)
         if img.mode in ("RGBA", "P"):
             img = img.convert("RGB")
         images.append(img)
     
     pdf_buffer = io.BytesIO()
     if images:
-        # প্রথম ছবিটি সেভ করবে এবং বাকিগুলো অ্যাপেন্ড করবে
-        images[0].save(pdf_buffer, format="PDF", save_all=True, append_images=images[1:])
+        # resolution=300.0 দিলে পিডিএফ একদম ক্রিস্টাল ক্লিয়ার হয়
+        images[0].save(pdf_buffer, format="PDF", save_all=True, append_images=images[1:], resolution=300.0)
     
     return pdf_buffer.getvalue()
 
@@ -94,7 +100,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     text = update.message.text
     state = context.user_data.get("state")
 
-    # ----- নেভিগেশন বাটন -----
+    # ----- নেভিগেশন -----
     if text == "⬅️ Back to Menu":
         context.user_data.clear()
         await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
@@ -107,31 +113,69 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         context.user_data.clear()
         await update.message.reply_text("🌐 Website অপশন:", reply_markup=WEB_MENU)
         return
+    elif text == "📦 ZIP File":
+        context.user_data.clear()
+        await update.message.reply_text("📦 ZIP অপশন বেছে নিন:", reply_markup=ZIP_MENU)
+        return
     elif text == "📱 QR Code":
         context.user_data.clear()
         await update.message.reply_text("📱 QR Code অপশন:", reply_markup=QR_MENU)
+        return
+    elif text == "👨‍💻 Developer":
+        await update.message.reply_text("👨‍💻 ডেভেলপার: @DevAbid\n\nযোগাযোগ করতে পারেন।", reply_markup=MAIN_MENU)
         return
 
     # ----- PDF ফ্লো -----
     elif text == "🖼️ Photo to PDF":
         context.user_data["state"] = "waiting_for_photos"
-        context.user_data["photos"] = []
-        await update.message.reply_text("📸 ছবি পাঠান। আপনি একাধিক ছবি পাঠাতে পারেন। সব পাঠানো শেষ হলে '✅ Done' লিখুন।", reply_markup=ReplyKeyboardMarkup([[KeyboardButton("✅ Done")], [KeyboardButton("⬅️ Back to Menu")]], resize_keyboard=True))
+        context.user_data["files"] = []
+        await update.message.reply_text("📸 ছবিগুলো পাঠান। আপনি ছবি 'Photo' বা 'File' হিসেবে পাঠাতে পারেন। সব শেষ হলে '✅ Done' লিখুন।", reply_markup=ReplyKeyboardMarkup([[KeyboardButton("✅ Done")], [KeyboardButton("⬅️ Back to Menu")]], resize_keyboard=True))
         return
-    elif text == "✅ Done" and state == "waiting_for_photos":
-        photos = context.user_data.get("photos", [])
-        if not photos:
-            await update.message.reply_text("❌ আপনি কোনো ছবি পাঠাননি।", reply_markup=PDF_MENU)
+    elif text == "✅ Done" and state in ["waiting_for_photos", "waiting_for_zip_files"]:
+        files = context.user_data.get("files", [])
+        if not files:
+            await update.message.reply_text("❌ আপনি কোনো ফাইল/ছবি পাঠাননি।")
             return
-        await update.message.reply_text("⏳ আপনার PDF তৈরি হচ্ছে, একটু অপেক্ষা করুন...")
-        try:
-            pdf_bytes = create_pdf_from_images(photos)
-            await update.message.reply_document(document=io.BytesIO(pdf_bytes), filename="images.pdf", caption="✅ আপনার PDF তৈরি হয়েছে।")
-        except Exception as e:
-            logger.error(f"PDF Error: {e}")
-            await update.message.reply_text("❌ PDF তৈরি করা যায়নি।")
-        context.user_data.clear()
-        await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
+
+        if state == "waiting_for_photos":
+            await update.message.reply_text("⏳ আপনার হাই-কোয়ালিটি PDF তৈরি হচ্ছে...")
+            try:
+                pdf_bytes = create_pdf_from_images(files)
+                await update.message.reply_document(document=io.BytesIO(pdf_bytes), filename="images.pdf", caption="✅ আপনার PDF তৈরি হয়েছে। (সেরা কোয়ালিটি)")
+            except Exception as e:
+                logger.error(f"PDF Error: {e}")
+                await update.message.reply_text("❌ PDF তৈরি করা যায়নি।")
+            context.user_data.clear()
+            await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
+            return
+
+        elif state == "waiting_for_zip_files":
+            if context.user_data.get("zip_password_mode"):
+                context.user_data["state"] = "waiting_for_zip_password"
+                await update.message.reply_text("🔐 ZIP ফাইলের জন্য একটি পাসওয়ার্ড দিন:", reply_markup=BACK_MENU)
+            else:
+                await update.message.reply_text("⏳ আপনার ZIP ফাইল তৈরি হচ্ছে...")
+                await create_and_send_zip(update, context, files, None)
+            return
+
+    # ----- ZIP ফ্লো -----
+    elif text == "🔐 Password ZIP":
+        context.user_data["state"] = "waiting_for_zip_files"
+        context.user_data["zip_password_mode"] = True
+        context.user_data["files"] = []
+        await update.message.reply_text("📂 ফাইলগুলো পাঠান। সব শেষ হলে '✅ Done' লিখুন।", reply_markup=ReplyKeyboardMarkup([[KeyboardButton("✅ Done")], [KeyboardButton("⬅️ Back to Menu")]], resize_keyboard=True))
+        return
+    elif text == "🔓 No Password ZIP":
+        context.user_data["state"] = "waiting_for_zip_files"
+        context.user_data["zip_password_mode"] = False
+        context.user_data["files"] = []
+        await update.message.reply_text("📂 ফাইলগুলো পাঠান। সব শেষ হলে '✅ Done' লিখুন।", reply_markup=ReplyKeyboardMarkup([[KeyboardButton("✅ Done")], [KeyboardButton("⬅️ Back to Menu")]], resize_keyboard=True))
+        return
+    elif state == "waiting_for_zip_password":
+        password = text
+        files = context.user_data.get("files", [])
+        await update.message.reply_text("⏳ পাসওয়ার্ড যুক্ত ZIP তৈরি হচ্ছে...")
+        await create_and_send_zip(update, context, files, password)
         return
 
     # ----- Website ফ্লো -----
@@ -154,49 +198,52 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text("📶 WiFi-এর নাম এবং পাসওয়ার্ড দিন এভাবে: `WiFiName, Password`", reply_markup=BACK_MENU)
         return
 
-    # ----- স্টেট অনুযায়ী ইনপুট প্রসেস -----
+    # ----- স্টেট প্রসেসিং -----
     if state == "waiting_for_source_url":
-        url = text
-        if not url.startswith("http"):
-            url = "https://" + url
+        url = text if text.startswith("http") else "https://" + text
         await update.message.reply_text("⏳ সোর্স কোড আনা হচ্ছে...")
         try:
-            req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-            html = urllib.request.urlopen(req, timeout=15).read().decode('utf-8', errors='ignore')
-            await update.message.reply_document(document=io.BytesIO(html.encode('utf-8')), filename="source.html", caption=f"✅ {url} এর সোর্স কোড।")
+            headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'}
+            response = requests.get(url, headers=headers, timeout=15)
+            response.encoding = response.apparent_encoding
+            await update.message.reply_document(document=io.BytesIO(response.text.encode('utf-8')), filename="source.html", caption=f"✅ {url} এর সোর্স কোড।")
         except Exception as e:
-            logger.error(e)
             await update.message.reply_text("❌ ওয়েবসাইটটি খুঁজে পাওয়া যায়নি।")
         context.user_data.clear()
         await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
 
     elif state == "waiting_for_screenshot_url":
-        url = text
-        if not url.startswith("http"):
-            url = "https://" + url
-        await update.message.reply_text("⏳ স্ক্রিনশট নেওয়া হচ্ছে...")
-        try:
-            # ফ্রি API (কোনো key লাগে না)
-            api_url = f"https://api.microlink.io/?url={url}&screenshot=true&meta=false&embed=screenshot.url"
-            response = requests.get(api_url, timeout=30)
-            if response.status_code == 200:
-                await update.message.reply_photo(photo=io.BytesIO(response.content), caption=f"📸 {url} এর স্ক্রিনশট।")
-            else:
-                await update.message.reply_text("❌ স্ক্রিনশট নিতে সমস্যা হয়েছে।")
-        except Exception as e:
-            logger.error(e)
-            await update.message.reply_text("❌ স্ক্রিনশট নিতে সমস্যা হয়েছে।")
+        context.user_data["screenshot_url"] = text if text.startswith("http") else "https://" + text
+        context.user_data["state"] = "waiting_for_screenshot_count"
+        await update.message.reply_text("🔢 কতগুলো স্ক্রিনশট চান? (যেমন: 1 বা 3 বা 5 সংখ্যাটি লিখুন):", reply_markup=BACK_MENU)
+
+    elif state == "waiting_for_screenshot_count":
+        if not text.isdigit():
+            await update.message.reply_text("❌ দয়া করে শুধু সংখ্যা লিখুন (যেমন: 1 বা 3)।")
+            return
+        count = int(text)
+        url = context.user_data.get("screenshot_url")
+        await update.message.reply_text(f"⏳ {count} টি স্ক্রিনশট নেওয়া হচ্ছে, অপেক্ষা করুন...")
+        
+        api_url = f"https://api.microlink.io/?url={url}&screenshot=true&meta=false&embed=screenshot.url&fullPage=true"
+        
+        for i in range(count):
+            try:
+                response = requests.get(api_url, timeout=40)
+                if response.status_code == 200:
+                    await update.message.reply_photo(photo=io.BytesIO(response.content), caption=f"📸 {url} (ছবি {i+1}/{count})")
+                else:
+                    await update.message.reply_text(f"❌ {i+1} নম্বর স্ক্রিনশট নিতে সমস্যা হয়েছে।")
+            except Exception as e:
+                await update.message.reply_text(f"❌ {i+1} নম্বর স্ক্রিনশট এরর: {str(e)}")
+                
         context.user_data.clear()
         await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
 
     elif state == "waiting_for_qr_link":
         url = text
-        try:
-            qr_bytes = generate_qr(url)
-            await update.message.reply_photo(photo=io.BytesIO(qr_bytes), caption=f"✅ QR Code তৈরি হয়েছে: {url}")
-        except Exception as e:
-            logger.error(e)
-            await update.message.reply_text("❌ QR তৈরি করা যায়নি।")
+        qr_bytes = generate_qr(url)
+        await update.message.reply_photo(photo=io.BytesIO(qr_bytes), caption=f"✅ QR Code: {url}")
         context.user_data.clear()
         await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
 
@@ -204,24 +251,60 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         if "," in text:
             ssid, password = text.split(",", 1)
             wifi_data = f"WIFI:T:WPA;S:{ssid.strip()};P:{password.strip()};;"
-            try:
-                qr_bytes = generate_qr(wifi_data)
-                await update.message.reply_photo(photo=io.BytesIO(qr_bytes), caption=f"✅ WiFi QR তৈরি হয়েছে: {ssid.strip()}")
-            except Exception as e:
-                logger.error(e)
-                await update.message.reply_text("❌ QR তৈরি করা যায়নি।")
+            qr_bytes = generate_qr(wifi_data)
+            await update.message.reply_photo(photo=io.BytesIO(qr_bytes), caption=f"✅ WiFi QR: {ssid.strip()}")
         else:
             await update.message.reply_text("❌ ফরম্যাট ভুল। এভাবে দিন: `WiFiName, Password`")
         context.user_data.clear()
         await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
 
-async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    # ছবি কালেক্ট করা
-    if context.user_data.get("state") == "waiting_for_photos":
-        photo_file = await update.message.photo[-1].get_file()
-        image_bytes = await photo_file.download_as_bytearray()
-        context.user_data.setdefault("photos", []).append(bytes(image_bytes))
-        await update.message.reply_text(f"✅ ছবি যোগ হয়েছে ({len(context.user_data['photos'])} টি)। আরও পাঠান অথবা '✅ Done' লিখুন।")
+# ------------------------------------------------------------------
+# ফাইল ও ছবি কালেক্ট করার হ্যান্ডলার
+# ------------------------------------------------------------------
+async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    state = context.user_data.get("state")
+    if state not in ["waiting_for_photos", "waiting_for_zip_files"]:
+        return
+    
+    # সবচেয়ে বড় ছবি অথবা ডকুমেন্ট নেওয়া
+    file_obj = None
+    if update.message.photo:
+        file_obj = await update.message.photo[-1].get_file()
+    elif update.message.document:
+        file_obj = await update.message.document.get_file()
+    
+    if file_obj:
+        file_bytes = await file_obj.download_as_bytearray()
+        context.user_data.setdefault("files", []).append(bytes(file_bytes))
+        await update.message.reply_text(f"✅ ফাইল যুক্ত হয়েছে ({len(context.user_data['files'])} টি)। আরও পাঠান অথবা '✅ Done' দিন।")
+
+# ------------------------------------------------------------------
+# ZIP তৈরি ও পাঠানোর ফাংশন
+# ------------------------------------------------------------------
+async def create_and_send_zip(update: Update, context: ContextTypes.DEFAULT_TYPE, files: list, password: str = None):
+    zip_buffer = io.BytesIO()
+    try:
+        if password:
+            with pyzipper.AESZipFile(zip_buffer, 'w', compression=pyzipper.ZIP_DEFLATED, encryption=pyzipper.WZ_AES) as zf:
+                zf.setpassword(password.encode('utf-8'))
+                for i, f_bytes in enumerate(files):
+                    zf.writestr(f"file_{i+1}", f_bytes)
+            filename = "protected_files.zip"
+            caption = "✅ পাসওয়ার্ড প্রোটেক্টেড ZIP তৈরি হয়েছে।"
+        else:
+            with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zf:
+                for i, f_bytes in enumerate(files):
+                    zf.writestr(f"file_{i+1}", f_bytes)
+            filename = "files.zip"
+            caption = "✅ আপনার ZIP ফাইল তৈরি হয়েছে।"
+
+        await update.message.reply_document(document=io.BytesIO(zip_buffer.getvalue()), filename=filename, caption=caption)
+    except Exception as e:
+        logger.error(f"ZIP Error: {e}")
+        await update.message.reply_text("❌ ZIP তৈরি করতে সমস্যা হয়েছে।")
+    
+    context.user_data.clear()
+    await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
 
 # ------------------------------------------------------------------
 # মেইন
@@ -235,7 +318,7 @@ def main() -> None:
     application = Application.builder().token(BOT_TOKEN).build()
     
     application.add_handler(CommandHandler("start", start))
-    application.add_handler(MessageHandler(filters.PHOTO, handle_photo))
+    application.add_handler(MessageHandler(filters.PHOTO | filters.Document.ALL, handle_file))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
     logger.info("Starting bot...")
