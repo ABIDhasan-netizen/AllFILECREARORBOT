@@ -2,6 +2,7 @@ import os
 import io
 import logging
 import urllib.request
+import asyncio
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application,
@@ -17,7 +18,7 @@ from reportlab.lib.utils import ImageReader
 from PIL import Image
 
 # ==================================================================
-# আপনার টোকেন এবং লিংক এখানে বসানো হয়েছে (আর কিছু করতে হবে না)
+# আপনার টোকেন এবং লিংক (এখানে পরিবর্তন করার দরকার নেই)
 # ==================================================================
 BOT_TOKEN = "9009894013:AAFYCaXhyC2FbAc9SPYU8mRRCiurm_Sb_i0"
 WEBHOOK_URL = "https://allfilecrearorbot.onrender.com"
@@ -178,6 +179,12 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 # মেইন ফাংশন (বট চালু করা)
 # ------------------------------------------------------------------
 def main() -> None:
+    # Python 3.14 এর Event Loop বাগ ফিক্স করার কোড
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
+
     application = Application.builder().token(BOT_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CallbackQueryHandler(menu_pdf, pattern="^menu_pdf$"))
