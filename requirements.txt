@@ -1,4 +1,4 @@
-python-telegram-bot[webhooks]==22.5
+python-telegram-bot[all]==22.5
 Pillow==13.0.0
 qrcode[pil]==8.2
 requests==2.32.3
