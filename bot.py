@@ -60,6 +60,12 @@ BACK_MENU = ReplyKeyboardMarkup([
     [KeyboardButton("⬅️ Back to Menu")]
 ], resize_keyboard=True)
 
+# পিডিএফ জেনারেট করার জন্য ডেডিকেটেড বাটন (ডান দিকে)
+PDF_DONE_MENU = ReplyKeyboardMarkup([
+    [KeyboardButton("✅ Generate PDF")],
+    [KeyboardButton("⬅️ Back to Menu")]
+], resize_keyboard=True)
+
 ZIP_DONE_MENU = ReplyKeyboardMarkup([
     [KeyboardButton("✅ Done")],
     [KeyboardButton("⬅️ Back to Menu")]
@@ -78,6 +84,7 @@ def create_pdf_from_images(image_bytes_list: list) -> bytes:
     
     pdf_buffer = io.BytesIO()
     if images:
+        # resolution=300.0 দিলে পিডিএফ একদম ক্রিস্টাল ক্লিয়ার হয়
         images[0].save(pdf_buffer, format="PDF", save_all=True, append_images=images[1:], resolution=300.0)
     
     return pdf_buffer.getvalue()
@@ -93,27 +100,6 @@ def generate_qr(data: str) -> bytes:
     buffer = io.BytesIO()
     img.save(buffer, format="PNG")
     return buffer.getvalue()
-
-# ------------------------------------------------------------------
-# অটোমেটিক PDF তৈরির ফাংশন (ব্যাকগ্রাউন্ডে চলবে)
-# ------------------------------------------------------------------
-async def auto_generate_pdf(context: ContextTypes.DEFAULT_TYPE) -> None:
-    job = context.job
-    chat_id = job.chat_id
-    files = context.user_data.get("files", [])
-    if not files:
-        return
-
-    await context.bot.send_message(chat_id=chat_id, text="⏳ আপনার PDF তৈরি হচ্ছে, একটু অপেক্ষা করুন...")
-    try:
-        pdf_bytes = create_pdf_from_images(files)
-        await context.bot.send_document(chat_id=chat_id, document=io.BytesIO(pdf_bytes), filename="images.pdf", caption="✅ আপনার হাই-কোয়ালিটি PDF তৈরি হয়েছে।")
-    except Exception as e:
-        logger.error(f"PDF Error: {e}")
-        await context.bot.send_message(chat_id=chat_id, text=f"❌ PDF তৈরি করতে সমস্যা হয়েছে।")
-    
-    context.user_data.clear()
-    await context.bot.send_message(chat_id=chat_id, text="👋 মেইন মেনু:", reply_markup=MAIN_MENU)
 
 # ------------------------------------------------------------------
 # মেসেজ হ্যান্ডলার
@@ -155,7 +141,23 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     elif text == "🖼️ Photo to PDF":
         context.user_data["state"] = "waiting_for_photos"
         context.user_data["files"] = []
-        await update.message.reply_text("📸 ছবিগুলো পাঠান। একটানা সব ছবি পাঠিয়ে দিলে বট নিজে থেকেই PDF বানিয়ে দেবে।", reply_markup=BACK_MENU)
+        await update.message.reply_text("📸 ছবিগুলো পাঠান। সব ছবি পাঠানো শেষ হলে '✅ Generate PDF' বাটনে ক্লিক করুন।", reply_markup=PDF_DONE_MENU)
+        return
+    elif text == "✅ Generate PDF" and state == "waiting_for_photos":
+        files = context.user_data.get("files", [])
+        if not files:
+            await update.message.reply_text("❌ আপনি কোনো ছবি পাঠাননি। দয়া করে ছবি পাঠান।")
+            return
+        
+        await update.message.reply_text("⏳ আপনার হাই-কোয়ালিটি PDF তৈরি হচ্ছে...")
+        try:
+            pdf_bytes = create_pdf_from_images(files)
+            await update.message.reply_document(document=io.BytesIO(pdf_bytes), filename="images.pdf", caption="✅ আপনার PDF তৈরি হয়েছে।")
+        except Exception as e:
+            await update.message.reply_text(f"❌ PDF Error: {str(e)}")
+        
+        context.user_data.clear()
+        await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
         return
 
     # ----- ZIP ফ্লো -----
@@ -304,7 +306,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text("👋 মেইন মেনু:", reply_markup=MAIN_MENU)
 
 # ------------------------------------------------------------------
-# ফাইল কালেক্ট করার হ্যান্ডলার (ছবি ও ডকুমেন্ট)
+# ফাইল কালেক্ট করার হ্যান্ডলার
 # ------------------------------------------------------------------
 async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     state = context.user_data.get("state")
@@ -321,14 +323,7 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             context.user_data.setdefault("files", []).append(bytes(file_bytes))
             
             if state == "waiting_for_photos":
-                # আগের টাইমার থাকলে বাতিল করা (যেন নতুন ছবি দিলে টাইমার রিসেট হয়)
-                if "pdf_job" in context.user_data:
-                    context.user_data["pdf_job"].schedule_removal()
-                
-                # নতুন টাইমার সেট করা (৩ সেকেন্ড পর পিডিএফ বানাবে)
-                job = context.job_queue.run_once(auto_generate_pdf, 3.0, chat_id=update.effective_chat.id)
-                context.user_data["pdf_job"] = job
-                
+                await update.message.reply_text(f"✅ ছবি যুক্ত হয়েছে ({len(context.user_data['files'])} টি)। আরও পাঠান অথবা '✅ Generate PDF' দিন।")
             elif state == "waiting_for_zip_files":
                 await update.message.reply_text(f"✅ ফাইল যুক্ত হয়েছে ({len(context.user_data['files'])} টি)। আরও পাঠান অথবা '✅ Done' দিন।")
 
