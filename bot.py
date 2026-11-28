@@ -28,7 +28,7 @@ logging.basicConfig(format="%(asctime)s - %(name)s - %(levelname)s - %(message)s
 logger = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------
-# Reply Keyboards (নিচের বাটনগুলো)
+# Reply Keyboards
 # ------------------------------------------------------------------
 MAIN_MENU = ReplyKeyboardMarkup([
     [KeyboardButton("📄 PDF"), KeyboardButton("🌐 Website")],
@@ -60,6 +60,11 @@ BACK_MENU = ReplyKeyboardMarkup([
     [KeyboardButton("⬅️ Back to Menu")]
 ], resize_keyboard=True)
 
+ZIP_DONE_MENU = ReplyKeyboardMarkup([
+    [KeyboardButton("✅ Done")],
+    [KeyboardButton("⬅️ Back to Menu")]
+], resize_keyboard=True)
+
 # ------------------------------------------------------------------
 # PDF জেনারেটর (হাই কোয়ালিটি)
 # ------------------------------------------------------------------
@@ -73,13 +78,12 @@ def create_pdf_from_images(image_bytes_list: list) -> bytes:
     
     pdf_buffer = io.BytesIO()
     if images:
-        # resolution=300.0 দিলে পিডিএফ একদম ক্রিস্টাল ক্লিয়ার হয়
         images[0].save(pdf_buffer, format="PDF", save_all=True, append_images=images[1:], resolution=300.0)
     
     return pdf_buffer.getvalue()
 
 # ------------------------------------------------------------------
-# QR জেনারেটর (লিংক ও ওয়াইফাই)
+# QR জেনারেটর
 # ------------------------------------------------------------------
 def generate_qr(data: str) -> bytes:
     qr = qrcode.QRCode(version=1, box_size=10, border=5)
@@ -100,13 +104,13 @@ async def auto_generate_pdf(context: ContextTypes.DEFAULT_TYPE) -> None:
     if not files:
         return
 
-    await context.bot.send_message(chat_id=chat_id, text="⏳ আপনার হাই-কোয়ালিটি PDF তৈরি হচ্ছে, অপেক্ষা করুন...")
+    await context.bot.send_message(chat_id=chat_id, text="⏳ আপনার PDF তৈরি হচ্ছে, একটু অপেক্ষা করুন...")
     try:
         pdf_bytes = create_pdf_from_images(files)
-        await context.bot.send_document(chat_id=chat_id, document=io.BytesIO(pdf_bytes), filename="images.pdf", caption="✅ আপনার PDF তৈরি হয়েছে। (সেরা কোয়ালিটি)")
+        await context.bot.send_document(chat_id=chat_id, document=io.BytesIO(pdf_bytes), filename="images.pdf", caption="✅ আপনার হাই-কোয়ালিটি PDF তৈরি হয়েছে।")
     except Exception as e:
         logger.error(f"PDF Error: {e}")
-        await context.bot.send_message(chat_id=chat_id, text=f"❌ PDF Error: {str(e)}")
+        await context.bot.send_message(chat_id=chat_id, text=f"❌ PDF তৈরি করতে সমস্যা হয়েছে।")
     
     context.user_data.clear()
     await context.bot.send_message(chat_id=chat_id, text="👋 মেইন মেনু:", reply_markup=MAIN_MENU)
@@ -151,7 +155,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     elif text == "🖼️ Photo to PDF":
         context.user_data["state"] = "waiting_for_photos"
         context.user_data["files"] = []
-        await update.message.reply_text("📸 ছবিগুলো পাঠান। আপনি ছবি 'Photo' বা 'File' হিসেবে পাঠাতে পারেন। ছবি পাঠানো শেষ হলে বট নিজে থেকেই PDF বানিয়ে দেবে।", reply_markup=BACK_MENU)
+        await update.message.reply_text("📸 ছবিগুলো পাঠান। একটানা সব ছবি পাঠিয়ে দিলে বট নিজে থেকেই PDF বানিয়ে দেবে।", reply_markup=BACK_MENU)
         return
 
     # ----- ZIP ফ্লো -----
@@ -159,13 +163,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         context.user_data["state"] = "waiting_for_zip_files"
         context.user_data["zip_password_mode"] = True
         context.user_data["files"] = []
-        await update.message.reply_text("📂 ফাইলগুলো পাঠান। সব শেষ হলে '✅ Done' লিখুন।", reply_markup=ReplyKeyboardMarkup([[KeyboardButton("✅ Done")], [KeyboardButton("⬅️ Back to Menu")]], resize_keyboard=True))
+        await update.message.reply_text("📂 ফাইলগুলো পাঠান। সব শেষ হলে '✅ Done' লিখুন।", reply_markup=ZIP_DONE_MENU)
         return
     elif text == "🔓 No Password ZIP":
         context.user_data["state"] = "waiting_for_zip_files"
         context.user_data["zip_password_mode"] = False
         context.user_data["files"] = []
-        await update.message.reply_text("📂 ফাইলগুলো পাঠান। সব শেষ হলে '✅ Done' লিখুন।", reply_markup=ReplyKeyboardMarkup([[KeyboardButton("✅ Done")], [KeyboardButton("⬅️ Back to Menu")]], resize_keyboard=True))
+        await update.message.reply_text("📂 ফাইলগুলো পাঠান। সব শেষ হলে '✅ Done' লিখুন।", reply_markup=ZIP_DONE_MENU)
         return
     elif text == "✅ Done" and state == "waiting_for_zip_files":
         files = context.user_data.get("files", [])
@@ -290,7 +294,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             res = requests.get(f"https://text.pollinations.ai/{encoded_prompt}", timeout=40)
             if res.status_code == 200:
                 ai_text = res.text
-                # মেসেজ যদি ৪০০০ অক্ষরের বেশি হয়, তবে ভেঙে পাঠাবে
                 for i in range(0, len(ai_text), 4000):
                     await update.message.reply_text(ai_text[i:i+4000])
             else:
@@ -318,14 +321,14 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             context.user_data.setdefault("files", []).append(bytes(file_bytes))
             
             if state == "waiting_for_photos":
-                # আগের জব থাকলে বাতিল করা
+                # আগের টাইমার থাকলে বাতিল করা (যেন নতুন ছবি দিলে টাইমার রিসেট হয়)
                 if "pdf_job" in context.user_data:
                     context.user_data["pdf_job"].schedule_removal()
                 
-                # নতুন জব শিডিউল করা (৩ সেকেন্ড পর অটো PDF বানাবে)
+                # নতুন টাইমার সেট করা (৩ সেকেন্ড পর পিডিএফ বানাবে)
                 job = context.job_queue.run_once(auto_generate_pdf, 3.0, chat_id=update.effective_chat.id)
                 context.user_data["pdf_job"] = job
-                # স্প্যাম এড়াতে এখানে আলাদা করে কোনো মেসেজ দেওয়া হচ্ছে না, শুধু ছবি নিচ্ছে
+                
             elif state == "waiting_for_zip_files":
                 await update.message.reply_text(f"✅ ফাইল যুক্ত হয়েছে ({len(context.user_data['files'])} টি)। আরও পাঠান অথবা '✅ Done' দিন।")
 
@@ -351,7 +354,6 @@ async def create_and_send_zip(update: Update, context: ContextTypes.DEFAULT_TYPE
 
         await update.message.reply_document(document=io.BytesIO(zip_buffer.getvalue()), filename=filename, caption=caption)
     except Exception as e:
-        logger.error(f"ZIP Error: {e}")
         await update.message.reply_text(f"❌ ZIP Error: {str(e)}")
     
     context.user_data.clear()
